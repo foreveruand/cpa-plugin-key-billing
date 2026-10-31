@@ -2,8 +2,8 @@
   <h1>CPA Key Billing</h1>
   <p><strong><a href="https://github.com/router-for-me/CLIProxyAPI">CLIProxyAPI</a> 下游 API Key 计费、额度与路由管理插件。</strong></p>
   <p>
-    <a href="https://github.com/haowang02/cpa-plugin-key-billing/releases/latest"><img src="https://img.shields.io/github/v/release/haowang02/cpa-plugin-key-billing?label=release" alt="Latest release"></a>
-    <a href="https://github.com/haowang02/cpa-plugin-key-billing/releases"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/haowang02/cpa-plugin-key-billing/badges/downloads.json" alt="Plugin package downloads"></a>
+    <a href="https://github.com/foreveruand/cpa-plugin-key-billing/releases/latest"><img src="https://img.shields.io/github/v/release/foreveruand/cpa-plugin-key-billing?label=release" alt="Latest release"></a>
+    <a href="https://github.com/foreveruand/cpa-plugin-key-billing/releases"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/foreveruand/cpa-plugin-key-billing/badges/downloads.json" alt="Plugin package downloads"></a>
     <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platforms: Windows, macOS, and Linux">
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
   </p>
@@ -27,13 +27,13 @@
 macOS / Linux：
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/haowang02/cpa-plugin-key-billing/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/foreveruand/cpa-plugin-key-billing/main/install.sh | sh
 ```
 
 Windows：先停止 CLIProxyAPI，再在 PowerShell 中运行：
 
 ```powershell
-irm https://raw.githubusercontent.com/haowang02/cpa-plugin-key-billing/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/foreveruand/cpa-plugin-key-billing/main/install.ps1 | iex
 ```
 
 ## 配置
