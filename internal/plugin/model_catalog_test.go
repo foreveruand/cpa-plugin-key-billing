@@ -167,6 +167,19 @@ func TestModelCatalogFilterSortsStably(t *testing.T) {
 	}
 }
 
+// A key removed from CLIProxyAPI keeps its routing rules, so its catalog stays
+// filtered instead of listing every model the proxy serves.
+func TestModelCatalogFiltersDeletedKeys(t *testing.T) {
+	app := catalogApp(t, billing.RouteRule{DeniedModels: []string{"gpt-5.6"}})
+	if _, err := app.store.SyncKeys([]string{"sk-other-key"}, false); err != nil {
+		t.Fatalf("SyncKeys error = %v", err)
+	}
+	body := interceptCatalog(t, app, bearer(testAPIKey), `{"data":[{"id":"gpt-5.5"},{"id":"gpt-5.6"}]}`)
+	if ids := catalogIDs(t, body); !slices.Equal(ids, []string{"gpt-5.5"}) {
+		t.Fatalf("ids = %v, want [gpt-5.5] (body=%s)", ids, body)
+	}
+}
+
 func TestModelCatalogFollowsTheAuthenticatedKey(t *testing.T) {
 	app := catalogApp(t, billing.RouteRule{DeniedModels: []string{"gpt-5.6"}})
 	const catalog = `{"data":[{"id":"gpt-5.5"},{"id":"gpt-5.6"}]}`

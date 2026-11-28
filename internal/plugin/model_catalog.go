@@ -44,7 +44,13 @@ func (a *App) filterModelCatalog(req ResponseInterceptRequest) []byte {
 	if requestsFullCatalog(req.RequestHeaders) {
 		return nil
 	}
-	scope := a.store.LiveScope(requestKeyScopes(req.RequestHeaders))
+	scopes := requestKeyScopes(req.RequestHeaders)
+	scope := a.store.LiveScope(scopes)
+	if scope == "" && len(scopes) > 0 {
+		// A key removed from the proxy keeps its routing rules; keep filtering
+		// its catalog instead of exposing every model the proxy serves.
+		scope = scopes[0]
+	}
 	if scope == "" {
 		return nil
 	}
