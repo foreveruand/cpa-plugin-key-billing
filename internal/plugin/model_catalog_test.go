@@ -176,7 +176,11 @@ func TestModelCatalogFollowsTheAuthenticatedKey(t *testing.T) {
 		filtered bool
 	}{
 		{"bearer", bearer(testAPIKey), true},
+		{"bearer lowercase", http.Header{"authorization": {"Bearer " + testAPIKey}}, true},
 		{"raw authorization", http.Header{"Authorization": {testAPIKey}}, true},
+		{"raw authorization lowercase", http.Header{"authorization": {testAPIKey}}, true},
+		{"x-api-key lowercase", http.Header{"x-api-key": {testAPIKey}}, true},
+		{"x-goog-api-key lowercase", http.Header{"x-goog-api-key": {testAPIKey}}, true},
 		{"unknown key first", http.Header{"Authorization": {"Bearer sk-unknown"}, "X-Api-Key": {testAPIKey}}, true},
 		{"untracked key", bearer("sk-unknown"), false},
 		{"management panel", http.Header{"Authorization": {"Bearer " + testAPIKey}, "Referer": {"https://cpa.example/management.html#/system"}}, false},

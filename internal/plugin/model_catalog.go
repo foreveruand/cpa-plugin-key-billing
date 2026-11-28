@@ -75,25 +75,36 @@ func (a *App) filterModelCatalog(req ResponseInterceptRequest) []byte {
 	return body
 }
 
+// Request headers arrive here through JSON, so their names keep whatever casing
+// the host received instead of net/http's canonical form.
+func getHeader(headers http.Header, name string) string {
+	for key, values := range headers {
+		if strings.EqualFold(key, name) && len(values) > 0 {
+			return strings.TrimSpace(values[0])
+		}
+	}
+	return ""
+}
+
 // Oh My CPA discovers models server-side, without a browser Referer.
 func requestsFullCatalog(headers http.Header) bool {
-	if strings.EqualFold(strings.TrimSpace(headers.Get(modelCatalogHeader)), "all") ||
-		strings.HasPrefix(strings.TrimSpace(headers.Get("User-Agent")), "Oh-My-CPA/") {
+	if strings.EqualFold(getHeader(headers, modelCatalogHeader), "all") ||
+		strings.HasPrefix(getHeader(headers, "User-Agent"), "Oh-My-CPA/") {
 		return true
 	}
-	referer, err := url.Parse(headers.Get("Referer"))
+	referer, err := url.Parse(getHeader(headers, "Referer"))
 	return err == nil && strings.HasSuffix(referer.Path, "/management.html")
 }
 
 // CLIProxyAPI authenticates a request with the first of these headers that
 // holds a configured key. Keys passed in the query string never reach the hook.
 func requestKeyScopes(headers http.Header) []string {
-	bearer := headers.Get("Authorization")
+	bearer := getHeader(headers, "Authorization")
 	if scheme, token, ok := strings.Cut(bearer, " "); ok && strings.EqualFold(scheme, "Bearer") {
 		bearer = strings.TrimSpace(token)
 	}
 	var scopes []string
-	for _, key := range []string{bearer, headers.Get("X-Goog-Api-Key"), headers.Get("X-Api-Key")} {
+	for _, key := range []string{bearer, getHeader(headers, "X-Goog-Api-Key"), getHeader(headers, "X-Api-Key")} {
 		if scope := billing.CallerScope(key); scope != "" {
 			scopes = append(scopes, scope)
 		}
