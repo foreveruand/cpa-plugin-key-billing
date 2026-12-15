@@ -71,13 +71,32 @@ func migrateSchema(tx *sql.Tx, version int, storedHeaders StoredQuotaHeaders) er
 	if version <= 28 {
 		steps = append(steps, migrateCredentialTestModels)
 	}
-	steps = append(steps, migrateTokenDetails)
+	if version <= 29 {
+		steps = append(steps, migrateTokenDetails)
+	}
+	steps = append(steps, migrateModelCapabilities)
 	for _, step := range steps {
 		if err := step(tx); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func migrateModelCapabilities(tx *sql.Tx) error {
+	for _, table := range []string{"prices", "reference_prices"} {
+		var count int
+		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info(?) WHERE name = 'capabilities_json'", table).Scan(&count); err != nil {
+			return fmt.Errorf("Check model capabilities: %w", err)
+		}
+		if count == 0 {
+			if _, err := tx.Exec("ALTER TABLE " + table + " ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '{}'"); err != nil {
+				return fmt.Errorf("Add model capabilities: %w", err)
+			}
+		}
+	}
+	_, err := tx.Exec("UPDATE reference_prices_metadata SET content_hash = ''")
+	return err
 }
 
 func migrateTokenDetails(tx *sql.Tx) error {

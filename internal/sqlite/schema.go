@@ -144,7 +144,8 @@ CREATE TABLE prices (
 	long_context_output_per_1m      REAL,
 	long_context_cache_read_per_1m  REAL,
 	long_context_cache_write_per_1m REAL,
-	currency                        TEXT    NOT NULL DEFAULT 'USD'
+	currency                        TEXT    NOT NULL DEFAULT 'USD',
+	capabilities_json               TEXT    NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE reference_prices_metadata (
@@ -168,6 +169,7 @@ CREATE TABLE reference_prices (
     lab_id       TEXT    NOT NULL DEFAULT '',
     lab_name     TEXT    NOT NULL DEFAULT '',
     rates_json   TEXT,
+    capabilities_json TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (provider_id, model_id)
 );
 

@@ -14,16 +14,18 @@ type CustomPrice struct {
 	ModelID  string   `json:"model_id"`
 	Currency Currency `json:"currency"`
 	PriceRates
+	Capabilities ModelCapabilities `json:"capabilities,omitzero"`
 }
 
 type PriceRow struct {
 	ModelID  string   `json:"model_id"`
 	Currency Currency `json:"currency,omitempty"`
 	PriceRates
-	Source             PriceSource `json:"source"`
-	InModels           bool        `json:"in_models"`
-	CustomPriceModelID string      `json:"custom_price_model_id,omitempty"`
-	Lab                ModelLab    `json:"lab,omitzero"`
+	Source             PriceSource       `json:"source"`
+	InModels           bool              `json:"in_models"`
+	CustomPriceModelID string            `json:"custom_price_model_id,omitempty"`
+	Lab                ModelLab          `json:"lab,omitzero"`
+	Capabilities       ModelCapabilities `json:"capabilities,omitzero"`
 }
 
 // Display reads never populate the call LRU.
@@ -69,6 +71,7 @@ func (s *Store) ModelPriceRows(models []string, includeCustom bool) ([]PriceRow,
 			row.Currency, row.PriceRates = price.Currency, price.PriceRates
 			row.Source = PriceSourceCustom
 			row.CustomPriceModelID = price.ModelID
+			row.Capabilities = price.Capabilities
 		} else if rates, found := resolveBuiltinRates(billingModel); found {
 			row.Currency, row.PriceRates = USD, rates
 			row.Source = PriceSourceBuiltin
@@ -94,6 +97,76 @@ func (s *Store) ModelPriceRows(models []string, includeCustom bool) ([]PriceRow,
 	return rows, nil
 }
 
+// ModelCatalogCapabilities reads only the local catalog and custom overrides.
+func (s *Store) ModelCatalogCapabilities(models []string) (map[string]ModelCapabilities, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	references := s.referencePrices.Load()
+	entries, err := references.lookupModels(ctx, models)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]ModelCapabilities, len(models))
+	for _, model := range models {
+		candidates := entries[model]
+		var capability ModelCapabilities
+		for _, candidate := range candidates {
+			if candidate.IsCanonical {
+				capability = candidate.Capabilities
+				break
+			}
+		}
+		if len(candidates) == 1 {
+			capability = candidates[0].Capabilities
+		}
+		result[model] = capability
+	}
+	return result, nil
+}
+
+func (s *Store) CustomModelCapabilities(model string) ModelCapabilities {
+	var capability ModelCapabilities
+	s.read(func(state *State) {
+		if custom, ok := state.Prices[NormalizeModelID(state.ResolveBillingModel(model, model))]; ok {
+			capability = custom.Capabilities
+		}
+	})
+	return capability
+}
+
+func (s *Store) StoredModelCapabilities(model string) ModelCapabilities {
+	var capability ModelCapabilities
+	s.read(func(state *State) {
+		if custom, ok := state.Prices[NormalizeModelID(model)]; ok {
+			capability = custom.Capabilities
+		}
+	})
+	return capability
+}
+
+// MergeModelCapabilities applies fields independently; absent overrides inherit the base.
+func MergeModelCapabilities(base, override ModelCapabilities) ModelCapabilities {
+	if override.Name != "" {
+		base.Name = override.Name
+	}
+	if override.ContextLength != nil {
+		base.ContextLength = override.ContextLength
+	}
+	if override.MaxInputTokens != nil {
+		base.MaxInputTokens = override.MaxInputTokens
+	}
+	if override.MaxOutputTokens != nil {
+		base.MaxOutputTokens = override.MaxOutputTokens
+	}
+	if override.InputModalities != nil {
+		base.InputModalities = override.InputModalities
+	}
+	if override.OutputModalities != nil {
+		base.OutputModalities = override.OutputModalities
+	}
+	return base
+}
+
 func (price CustomPrice) Validate() error {
 	modelID := strings.TrimSpace(price.ModelID)
 	if modelID == "" {
@@ -104,6 +177,11 @@ func (price CustomPrice) Validate() error {
 	}
 	if !price.Currency.valid() {
 		return invalidf("Model %q: currency must be USD or CNY", modelID)
+	}
+	for _, limit := range []*int64{price.Capabilities.ContextLength, price.Capabilities.MaxInputTokens, price.Capabilities.MaxOutputTokens} {
+		if limit != nil && *limit <= 0 {
+			return invalidf("Model %q: token limits must be positive", modelID)
+		}
 	}
 	return price.PriceRates.validate(modelID)
 }

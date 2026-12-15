@@ -25,6 +25,16 @@ type modelsDevModel struct {
 	ID               string         `json:"id"`
 	CanonicalModelID string         `json:"canonical_model_id"`
 	Cost             *modelsDevCost `json:"cost"`
+	Name             string         `json:"name"`
+	Limit            struct {
+		Context *int64 `json:"context"`
+		Input   *int64 `json:"input"`
+		Output  *int64 `json:"output"`
+	} `json:"limit"`
+	Modalities struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"modalities"`
 }
 
 type modelsDevCost struct {
@@ -50,6 +60,18 @@ type modelsDevCostTier struct {
 		Type string `json:"type"`
 		Size int64  `json:"size"`
 	} `json:"tier"`
+}
+
+func (model modelsDevModel) capabilities() ModelCapabilities {
+	positive := func(value *int64) *int64 {
+		if value == nil || *value <= 0 {
+			return nil
+		}
+		return value
+	}
+	return ModelCapabilities{Name: model.Name, ContextLength: positive(model.Limit.Context),
+		MaxInputTokens: positive(model.Limit.Input), MaxOutputTokens: positive(model.Limit.Output),
+		InputModalities: model.Modalities.Input, OutputModalities: model.Modalities.Output}
 }
 
 func parseModelsDevPrices(raw []byte) ([]ReferencePrice, error) {
@@ -90,9 +112,17 @@ func parseModelsDevPrices(raw []byte) ([]ReferencePrice, error) {
 			// The top-level model namespace identifies the originating provider.
 			_, canonical := canonicalModels[NormalizeModelID(providerID+"/"+modelID)]
 			price := ReferencePrice{ProviderID: providerID, ModelID: modelID, IsCanonical: canonical}
+			price.Capabilities = model.capabilities()
 			canonicalModelID := model.CanonicalModelID
 			if canonical {
 				canonicalModelID = providerID + "/" + modelID
+			}
+			if canonicalRaw, ok := source.Models[canonicalModelID]; ok {
+				var canonicalModel modelsDevModel
+				if err := json.Unmarshal(canonicalRaw, &canonicalModel); err != nil {
+					return nil, fmt.Errorf("Read models.dev canonical model %s: %w", canonicalModelID, err)
+				}
+				price.Capabilities = MergeModelCapabilities(canonicalModel.capabilities(), price.Capabilities)
 			}
 			if lab, _, found := strings.Cut(NormalizeModelID(canonicalModelID), "/"); found && lab != "" {
 				price.Lab = ModelLab{ID: lab, Name: cmp.Or(labNames[lab], lab)}

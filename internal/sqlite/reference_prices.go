@@ -93,8 +93,8 @@ func replaceReferencePrices(ctx context.Context, tx *sql.Tx, prices []billing.Re
 		return err
 	}
 	priceStatement, err := tx.PrepareContext(ctx, `
-        INSERT INTO reference_prices(provider_id, model_id, match_key, is_canonical, lab_id, lab_name, rates_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO reference_prices(provider_id, model_id, match_key, is_canonical, lab_id, lab_name, rates_json, capabilities_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `)
 	if err != nil {
 		return err
@@ -113,8 +113,12 @@ func replaceReferencePrices(ctx context.Context, tx *sql.Tx, prices []billing.Re
 			}
 			ratesJSON = string(encoded)
 		}
+		capabilities, err := json.Marshal(price.Capabilities)
+		if err != nil {
+			return err
+		}
 		if _, err := priceStatement.ExecContext(ctx, price.ProviderID, price.ModelID, billing.ReferenceModelKey(price.ModelID),
-			price.IsCanonical, price.Lab.ID, price.Lab.Name, ratesJSON); err != nil {
+			price.IsCanonical, price.Lab.ID, price.Lab.Name, ratesJSON, string(capabilities)); err != nil {
 			return fmt.Errorf("Save reference price %s/%s: %w", price.ProviderID, price.ModelID, err)
 		}
 	}
@@ -139,7 +143,7 @@ func (d *DB) ReferencePriceCandidates(ctx context.Context, keys []string) ([]bil
 		return []billing.ReferencePrice{}, nil
 	}
 	rows, err := d.db.QueryContext(ctx, `
-        SELECT provider_id, model_id, is_canonical, lab_id, lab_name, rates_json
+        SELECT provider_id, model_id, is_canonical, lab_id, lab_name, rates_json, capabilities_json
         FROM reference_prices
         WHERE match_key IN (`+strings.Join(placeholders, ",")+`)
         ORDER BY provider_id, model_id
@@ -158,7 +162,7 @@ func (d *DB) SearchReferencePrices(ctx context.Context, query string, limit int)
 	}
 	key := billing.ReferenceModelKey(billing.ModelWithoutThinkingSuffix(query))
 	rows, err := d.db.QueryContext(ctx, `
-        SELECT provider_id, model_id, is_canonical, lab_id, lab_name, rates_json FROM reference_prices
+        SELECT provider_id, model_id, is_canonical, lab_id, lab_name, rates_json, capabilities_json FROM reference_prices
         WHERE rates_json IS NOT NULL AND (
             match_key = ? OR instr(lower(provider_id || '/' || model_id), ?) > 0
         )
@@ -181,7 +185,11 @@ func scanReferencePrices(rows *sql.Rows) ([]billing.ReferencePrice, error) {
 	for rows.Next() {
 		var price billing.ReferencePrice
 		var ratesJSON sql.NullString
-		if err := rows.Scan(&price.ProviderID, &price.ModelID, &price.IsCanonical, &price.Lab.ID, &price.Lab.Name, &ratesJSON); err != nil {
+		var capabilities string
+		if err := rows.Scan(&price.ProviderID, &price.ModelID, &price.IsCanonical, &price.Lab.ID, &price.Lab.Name, &ratesJSON, &capabilities); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(capabilities), &price.Capabilities); err != nil {
 			return nil, err
 		}
 		if ratesJSON.Valid {

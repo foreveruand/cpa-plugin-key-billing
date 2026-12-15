@@ -2,12 +2,46 @@ package plugin
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"testing"
 
 	"cpa-key-billing/internal/billing"
 )
+
+func TestCatalogEnrichesSortedModelsWithCustomMetadataAndPrice(t *testing.T) {
+	app := catalogApp(t, billing.RouteRule{})
+	context := int64(12345)
+	_, err := app.store.UpsertPrice(billing.CustomPrice{
+		ModelID: "custom-model", Currency: billing.USD,
+		PriceRates:   billing.PriceRates{InputPer1M: 2, OutputPer1M: 4},
+		Capabilities: billing.ModelCapabilities{ContextLength: &context, InputModalities: []string{"text", "image"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := interceptCatalog(t, app, bearer(testAPIKey), `{"object":"list","data":[{"id":"custom-model","architecture":{"extra":true},"pricing":{"extra":"kept"}}]}`)
+	var result struct {
+		Data []struct {
+			Context      int64 `json:"context_length"`
+			Architecture struct {
+				Input []string `json:"input_modalities"`
+				Extra bool     `json:"extra"`
+			} `json:"architecture"`
+			Pricing struct {
+				Prompt float64 `json:"prompt"`
+				Extra  string  `json:"extra"`
+			} `json:"pricing"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Data) != 1 || result.Data[0].Context != context || !slices.Equal(result.Data[0].Architecture.Input, []string{"text", "image"}) || !result.Data[0].Architecture.Extra || math.Abs(result.Data[0].Pricing.Prompt-0.000002) > 1e-15 || result.Data[0].Pricing.Extra != "kept" {
+		t.Fatalf("unexpected catalog: %s", body)
+	}
+}
 
 // One auth file serves codex models; one config key, which host.auth.list
 // omits, serves an OpenAI-compatible provider.
@@ -104,8 +138,8 @@ func TestModelCatalogSortsModelsForUnrestrictedKeys(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			body := interceptCatalog(t, app, bearer(testAPIKey), test.body)
 			if test.unchanged {
-				if body != nil {
-					t.Fatalf("sorted catalog was rewritten: %s", body)
+				if ids := catalogIDs(t, body); !slices.Equal(ids, []string{"deepseek-v4", "gpt-5.5", "gpt-5.6"}) {
+					t.Fatalf("sorted catalog changed order: %s", body)
 				}
 				return
 			}
@@ -203,7 +237,11 @@ func TestModelCatalogFollowsTheAuthenticatedKey(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body := interceptCatalog(t, app, test.headers, catalog)
-			if filtered := body != nil; filtered != test.filtered {
+			filtered := false
+			if body != nil {
+				filtered = len(catalogIDs(t, body)) < 2
+			}
+			if filtered != test.filtered {
 				t.Fatalf("filtered = %v, want %v (body=%s)", filtered, test.filtered, body)
 			}
 		})

@@ -74,6 +74,50 @@ func TestReferenceLabMigrationKeepsPricesUsableUntilResync(t *testing.T) {
 	}
 }
 
+func TestV30ModelCapabilitiesResyncWithUnchangedSource(t *testing.T) {
+	raw := []byte(`{"models":{"vendor/model":{}},"providers":{"vendor":{"models":{"model":{"id":"model","name":"Model","limit":{"context":64000},"modalities":{"input":["text","image"]},"cost":{"input":1,"output":2}}}}}}`)
+	path := filepath.Join(t.TempDir(), "state.db")
+	open := func(path string) (billing.Repository, error) { return Open(path, nil) }
+	cfg := billing.DefaultConfig()
+	cfg.StateFile = path
+	downloads := 0
+	download := func(context.Context) ([]byte, error) { downloads++; return raw, nil }
+	store := billing.NewStore(open, download)
+	if err := store.Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureReferencePrices(); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE prices DROP COLUMN capabilities_json; ALTER TABLE reference_prices DROP COLUMN capabilities_json; PRAGMA user_version = 30`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = billing.NewStore(open, download)
+	defer store.Close()
+	if err := store.Configure(cfg); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.ModelCatalogCapabilities([]string{"model"})
+	if err != nil || before["model"].ContextLength != nil || downloads != 1 {
+		t.Fatalf("offline capabilities=%+v downloads=%d error=%v", before, downloads, err)
+	}
+	if _, err := store.EnsureReferencePrices(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.ModelCatalogCapabilities([]string{"model"})
+	if err != nil || downloads != 2 || after["model"].ContextLength == nil || *after["model"].ContextLength != 64000 || len(after["model"].InputModalities) != 2 {
+		t.Fatalf("resynced capabilities=%+v downloads=%d error=%v", after, downloads, err)
+	}
+}
+
 func TestV12PriceMigrationPreservesModelIDsAndHistory(t *testing.T) {
 	for _, modelIDs := range [][]string{
 		{"model-a", "model-b"},

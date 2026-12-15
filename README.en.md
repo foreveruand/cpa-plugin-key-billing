@@ -15,6 +15,7 @@
 
 - Limit spending, tokens, requests, and concurrency per API key, or share quotas across keys
 - Use USD or CNY pricing, long-context tiers, and reference prices from [models.dev](https://models.dev/)
+- Model catalogs include locally synced capabilities and effective base rates. Override capabilities individually in the pricing editor; catalog reads work offline after sync and do not advertise a cache TTL.
 - Control model and upstream credential access through routing rules
 - Admin and self-service dashboards with separate usage statistics for each key
 

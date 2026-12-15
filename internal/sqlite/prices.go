@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"cpa-key-billing/internal/billing"
@@ -9,6 +10,10 @@ import (
 
 func (d *DB) UpsertPrice(price billing.CustomPrice) error {
 	if err := price.Validate(); err != nil {
+		return err
+	}
+	capabilities, err := json.Marshal(price.Capabilities)
+	if err != nil {
 		return err
 	}
 	var (
@@ -22,13 +27,13 @@ func (d *DB) UpsertPrice(price billing.CustomPrice) error {
 		tierRead = optionalPrice(tier.CacheReadPer1M)
 		tierWrite = optionalPrice(tier.CacheWritePer1M)
 	}
-	_, err := d.db.Exec(`
+	_, err = d.db.Exec(`
         INSERT INTO prices (
             model_id, currency, input_per_1m, output_per_1m, cache_read_per_1m, cache_write_per_1m,
             image_input_per_1m, image_cache_read_per_1m, image_output_per_1m,
             long_context_threshold, long_context_input_per_1m, long_context_output_per_1m,
-            long_context_cache_read_per_1m, long_context_cache_write_per_1m
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            long_context_cache_read_per_1m, long_context_cache_write_per_1m, capabilities_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(model_id COLLATE NOCASE) DO UPDATE SET
             currency = excluded.currency,
             input_per_1m = excluded.input_per_1m,
@@ -42,11 +47,12 @@ func (d *DB) UpsertPrice(price billing.CustomPrice) error {
             long_context_input_per_1m = excluded.long_context_input_per_1m,
             long_context_output_per_1m = excluded.long_context_output_per_1m,
             long_context_cache_read_per_1m = excluded.long_context_cache_read_per_1m,
-            long_context_cache_write_per_1m = excluded.long_context_cache_write_per_1m
+            long_context_cache_write_per_1m = excluded.long_context_cache_write_per_1m,
+            capabilities_json = excluded.capabilities_json
     `, price.ModelID, string(price.Currency), price.InputPer1M, price.OutputPer1M,
 		optionalPrice(price.CacheReadPer1M), optionalPrice(price.CacheWritePer1M),
 		optionalPrice(price.ImageInputPer1M), optionalPrice(price.ImageCacheReadPer1M), optionalPrice(price.ImageOutputPer1M),
-		threshold, tierInput, tierOutput, tierRead, tierWrite)
+		threshold, tierInput, tierOutput, tierRead, tierWrite, string(capabilities))
 	if err != nil {
 		return fmt.Errorf("Save pricing for model %s: %w", price.ModelID, err)
 	}
@@ -65,7 +71,7 @@ func (d *DB) loadPrices(state *billing.State) error {
 		SELECT model_id, currency, input_per_1m, output_per_1m, cache_read_per_1m, cache_write_per_1m,
 			image_input_per_1m, image_cache_read_per_1m, image_output_per_1m,
 			long_context_threshold, long_context_input_per_1m, long_context_output_per_1m,
-			long_context_cache_read_per_1m, long_context_cache_write_per_1m
+			long_context_cache_read_per_1m, long_context_cache_write_per_1m, capabilities_json
 		FROM prices ORDER BY position`)
 	if errQuery != nil {
 		return fmt.Errorf("Read model pricing: %w", errQuery)
@@ -78,10 +84,14 @@ func (d *DB) loadPrices(state *billing.State) error {
 			imageInput, imageRead, imageOutput         sql.NullFloat64
 			threshold                                  sql.NullInt64
 			tierInput, tierOutput, tierRead, tierWrite sql.NullFloat64
+			capabilities                               string
 		)
 		if errScan := rows.Scan(&price.ModelID, &price.Currency, &price.InputPer1M, &price.OutputPer1M, &cacheRead, &cacheWrite,
-			&imageInput, &imageRead, &imageOutput, &threshold, &tierInput, &tierOutput, &tierRead, &tierWrite); errScan != nil {
+			&imageInput, &imageRead, &imageOutput, &threshold, &tierInput, &tierOutput, &tierRead, &tierWrite, &capabilities); errScan != nil {
 			return fmt.Errorf("Read model pricing: %w", errScan)
+		}
+		if err := json.Unmarshal([]byte(capabilities), &price.Capabilities); err != nil {
+			return fmt.Errorf("Read model capabilities: %w", err)
 		}
 		price.CacheReadPer1M = priceOrNil(cacheRead)
 		price.CacheWritePer1M = priceOrNil(cacheWrite)

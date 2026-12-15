@@ -1,4 +1,10 @@
 {
+  "ui.catalog_name": "Catalog name override",
+  "ui.catalog_context": "Context length override",
+  "ui.catalog_input_limit": "Input token limit override",
+  "ui.catalog_output_limit": "Output token limit override",
+  "ui.catalog_input_modalities": "Input modalities override (comma separated)",
+  "ui.catalog_output_modalities": "Output modalities override (comma separated)",
   "ui.choose_an_access_method": "Choose an access method",
   "ui.switch_theme": "Switch theme",
   "ui.access_method": "Access method",
