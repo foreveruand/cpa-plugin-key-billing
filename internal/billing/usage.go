@@ -88,6 +88,27 @@ func (s *Store) UsageByModel(scope string, query UsageQuery) ([]ModelUsage, erro
 	})
 }
 
+// ScopedUsageByModel returns the effective time range together with its results.
+func (s *Store) ScopedUsageByModel(scope string, query UsageQuery) (UsageQuery, []ModelUsage, error) {
+	type result struct {
+		query  UsageQuery
+		models []ModelUsage
+	}
+	value, err := withRepository(s, func(repo Repository) (result, error) {
+		if scope == "" {
+			return result{}, invalidf("API key scope is required")
+		}
+		var err error
+		query.From, query.To, err = s.cfg.usageTimeRange(query.From, query.To, s.Now())
+		if err != nil {
+			return result{}, err
+		}
+		models, err := repo.UsageByModel(scope, query, s.cfg.CNYPerUSD)
+		return result{query: query, models: models}, err
+	})
+	return value.query, value.models, err
+}
+
 func (s *Store) UsageCredentials(scope string, query UsageQuery) ([]string, error) {
 	return withRepository(s, func(repo Repository) ([]string, error) {
 		var err error

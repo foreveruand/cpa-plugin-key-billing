@@ -87,6 +87,26 @@ http(s)://<CLIProxyAPI 地址>/v0/resource/plugins/cpa-key-billing/ui
 
 ## 计费与额度
 
+### API Key 用量查询
+
+使用下游 API Key 查询该 Key 的请求、Token 和费用，无需管理密码：
+
+```sh
+curl -G "$CPA_BASE_URL/v0/resource/plugins/cpa-key-billing/usage" \
+  -H "Authorization: Bearer $API_KEY" \
+  --data-urlencode 'from=2026-12-01T00:00:00Z' \
+  --data-urlencode 'to=2026-12-16T00:00:00Z' \
+  --data-urlencode 'group_by=model'
+```
+
+`from` 和 `to` 为 RFC3339 时间，区间包含起点、不包含终点。省略 `to` 时使用当前时间，省略 `from` 时查询截至 `to` 的前 30 天。未来的 `to` 截断至当前时间，`from` 截断至请求历史保留起点；完全超出保留范围或无效的时间区间返回 400。响应中的 `from`、`to` 是实际查询范围。手动清除或超过保留期限的历史无法查询。
+
+```json
+{"data":{"from":"2026-12-01T00:00:00Z","to":"2026-12-16T00:00:00Z","requests":1,"input_tokens":100,"output_tokens":20,"total_tokens":120,"cache_read_tokens":40,"cache_write_tokens":10,"cost_usd":0.001,"models":[{"model":"example","requests":1,"input_tokens":100,"output_tokens":20,"cache_read_tokens":40,"cache_write_tokens":10,"cost_usd":0.001}]}}
+```
+
+仅 `group_by=model` 时返回 `models`，无匹配记录时汇总为零、模型列表为空。请求数包含失败事件；输入 Token 包含缓存读取和写入，输出 Token 使用计费输出，不重复计入推理 Token。`cost_usd` 汇总事件中记录的费用，CNY 按当前配置汇率换算为美元，不按当前模型价格重新计费；未定价而以零费用记录的请求费用为零。共享套餐的 Key 仍各自查询自身用量。未被插件识别或已删除的 Key 返回 401；响应不缓存。每个模型的可选 `charged_in` 表示该模型非零费用的单一原始币种，混合币种或零费用时省略。
+
 ### 模型价格
 
 自定义价优先于参考价，默认拒绝未定价模型。额度按计划币种扣减，汇率取 `cny_per_usd`。

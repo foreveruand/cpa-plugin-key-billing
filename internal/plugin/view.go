@@ -137,6 +137,51 @@ func (a *App) analysisSpeed(req ManagementRequest, access viewAccess) Management
 	return viewJSON(access, http.StatusOK, view)
 }
 
+type accountUsageSummary struct {
+	From             time.Time             `json:"from"`
+	To               time.Time             `json:"to"`
+	Requests         int64                 `json:"requests"`
+	InputTokens      int64                 `json:"input_tokens"`
+	OutputTokens     int64                 `json:"output_tokens"`
+	TotalTokens      int64                 `json:"total_tokens"`
+	CacheReadTokens  int64                 `json:"cache_read_tokens"`
+	CacheWriteTokens int64                 `json:"cache_write_tokens"`
+	CostUSD          float64               `json:"cost_usd"`
+	Models           *[]billing.ModelUsage `json:"models,omitempty"`
+}
+
+func (a *App) accountUsage(req ManagementRequest, access viewAccess) ManagementResponse {
+	if !access.Tracked {
+		return apiKeyUnauthorized()
+	}
+	group := req.Query.Get("group_by")
+	if group != "" && group != "model" {
+		return viewJSONError(access, http.StatusBadRequest, "invalid", "Invalid usage grouping")
+	}
+	query := billing.UsageQuery{}
+	if err := timeRangeParams(req.Query, &query.From, &query.To); err != nil {
+		return viewErrorResponse(access, err)
+	}
+	query, models, err := a.store.ScopedUsageByModel(access.Scope, query)
+	if err != nil {
+		return viewErrorResponse(access, err)
+	}
+	summary := accountUsageSummary{From: query.From, To: query.To}
+	for _, model := range models {
+		summary.Requests += model.Requests
+		summary.InputTokens += model.InputTokens
+		summary.OutputTokens += model.OutputTokens
+		summary.CacheReadTokens += model.CacheReadTokens
+		summary.CacheWriteTokens += model.CacheWriteTokens
+		summary.CostUSD += model.CostUSD
+	}
+	summary.TotalTokens = summary.InputTokens + summary.OutputTokens
+	if group == "model" {
+		summary.Models = &models
+	}
+	return viewJSON(access, http.StatusOK, map[string]any{"data": summary})
+}
+
 func (a *App) usageModels(req ManagementRequest, access viewAccess) ManagementResponse {
 	if access.APIKey && !access.Tracked {
 		return apiKeyUnauthorized()

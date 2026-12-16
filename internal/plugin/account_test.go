@@ -139,6 +139,103 @@ func TestAccountRoutesRejectMissingOrAmbiguousBearer(t *testing.T) {
 	}
 }
 
+func TestAccountUsageScopesAndTimeRange(t *testing.T) {
+	app := configuredAccountApp(t)
+	events := requestEventEntries(t, app)
+	var at time.Time
+	for _, event := range events {
+		if event.Cost.BilledOutputTokens == 20 {
+			at = event.At
+		}
+	}
+	if at.IsZero() {
+		t.Fatal("missing test event")
+	}
+	query := url.Values{
+		"from": {at.Format(time.RFC3339Nano)}, "to": {at.Add(time.Second).Format(time.RFC3339Nano)},
+		"group_by": {"model"}, "api_key": {billing.CallerScope(accountTestKeyB)},
+	}
+	response := callAccount(t, app, routeUsage, accountTestKeyA, query)
+	if response.StatusCode != http.StatusOK || response.Headers.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("response = %+v", response)
+	}
+	var result struct {
+		Data accountUsageSummary `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body, &result); err != nil {
+		t.Fatal(err)
+	}
+	view := result.Data
+	if view.Requests != 1 || view.OutputTokens != 20 || view.TotalTokens != 20 || view.CostUSD <= 0 ||
+		view.Models == nil || len(*view.Models) != 1 || !view.From.Equal(at) || !view.To.After(at) {
+		t.Fatalf("usage = %+v", view)
+	}
+	for _, secret := range []string{accountTestKeyA, accountTestKeyB, billing.CallerScope(accountTestKeyA), billing.CallerScope(accountTestKeyB)} {
+		if strings.Contains(string(response.Body), secret) {
+			t.Fatal("usage response leaked a key or scope")
+		}
+	}
+	query.Set("to", at.Format(time.RFC3339Nano))
+	query.Set("from", at.Add(-time.Second).Format(time.RFC3339Nano))
+	response = callAccount(t, app, routeUsage, accountTestKeyA, query)
+	if err := json.Unmarshal(response.Body, &result); err != nil || response.StatusCode != http.StatusOK ||
+		result.Data.Requests != 0 || result.Data.Models == nil || len(*result.Data.Models) != 0 {
+		t.Fatalf("exclusive end response = %+v, data = %+v, err = %v", response, result.Data, err)
+	}
+}
+
+func TestAccountUsageRejectsInvalidRequests(t *testing.T) {
+	app := configuredAccountApp(t)
+	for _, test := range []struct {
+		key    string
+		query  url.Values
+		status int
+	}{
+		{"", nil, http.StatusUnauthorized},
+		{"sk-unknown-test-key", nil, http.StatusUnauthorized},
+		{accountTestKeyA, url.Values{"from": {"bad"}}, http.StatusBadRequest},
+		{accountTestKeyA, url.Values{"group_by": {"api_key"}}, http.StatusBadRequest},
+		{accountTestKeyA, url.Values{"from": {"2026-01-02T00:00:00Z"}, "to": {"2026-01-01T00:00:00Z"}}, http.StatusBadRequest},
+	} {
+		response := callAccount(t, app, routeUsage, test.key, test.query)
+		if response.StatusCode != test.status {
+			t.Fatalf("query %v: status = %d, want %d", test.query, response.StatusCode, test.status)
+		}
+	}
+}
+
+func TestAccountUsageCountsCachedTokensAndFailures(t *testing.T) {
+	app := newAppWithPrice(t, true)
+	if _, err := app.store.SyncKeys([]string{accountTestKeyA}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, failed := range []bool{false, true} {
+		publishUsageRecord(t, app, UsageRecord{
+			Provider: "openai", Model: "gpt-5.5", Alias: "gpt-5.5", APIKey: accountTestKeyA,
+			RequestedAt: app.store.Now(), Failed: failed,
+			Detail: UsageDetail{InputTokens: 100, CacheReadTokens: 40, CacheCreationTokens: 10, OutputTokens: 20, TotalTokens: 120},
+		})
+	}
+	response := callAccount(t, app, routeUsage, accountTestKeyA, nil)
+	var result struct {
+		Data accountUsageSummary `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body, &result); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("response = %+v, err = %v", response, err)
+	}
+	view := result.Data
+	if view.Requests != 2 || view.InputTokens != 200 || view.OutputTokens != 40 || view.TotalTokens != 240 ||
+		view.CacheReadTokens != 80 || view.CacheWriteTokens != 20 || view.Models != nil {
+		t.Fatalf("usage = %+v", view)
+	}
+	query := url.Values{"from": {app.store.Now().AddDate(-2, 0, 0).Format(time.RFC3339Nano)}}
+	response = callAccount(t, app, routeUsage, accountTestKeyA, query)
+	if err := json.Unmarshal(response.Body, &result); err != nil || response.StatusCode != http.StatusOK ||
+		!result.Data.From.After(app.store.Now().AddDate(-2, 0, 0)) {
+		t.Fatalf("retention response = %+v, data = %+v, err = %v", response, result.Data, err)
+	}
+}
+
 func TestAccountRequestEventsUseSharedShapeWithoutCrossingScopes(t *testing.T) {
 	app := configuredAccountApp(t)
 	response := callAccount(t, app, routeEvents, accountTestKeyA, url.Values{"limit": {"10"}})

@@ -51,6 +51,7 @@ const (
 	routeAuthQuotaReset         = "/auth-files/quota/reset"
 	routeAuthFileHistory        = "/auth-files/history"
 	routeUsageModels            = "/usage/models"
+	routeUsage                  = "/usage"
 	routeAIProviders            = "/ai-providers"
 	routeAIProviderBalance      = "/ai-providers/balance"
 	routeAIProviderNote         = "/ai-providers/note"
@@ -150,6 +151,7 @@ var resourceEndpoints = []resourceEndpoint{
 	{routeAuthQuota, (*App).authQuota},
 	{routeAuthQuotaReset, (*App).authQuotaReset},
 	{routeAuthFileHistory, (*App).authFileHistory},
+	{routeUsage, (*App).accountUsage},
 	{routeUsageModels, (*App).usageModels},
 	{routeAIProviders, (*App).aiProviders},
 }

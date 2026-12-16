@@ -87,6 +87,26 @@ http(s)://<CLIProxyAPI address>/v0/resource/plugins/cpa-key-billing/ui
 
 ## Billing and quotas
 
+### API key usage query
+
+Query a downstream API key's own requests, tokens, and costs without a management password:
+
+```sh
+curl -G "$CPA_BASE_URL/v0/resource/plugins/cpa-key-billing/usage" \
+  -H "Authorization: Bearer $API_KEY" \
+  --data-urlencode 'from=2026-12-01T00:00:00Z' \
+  --data-urlencode 'to=2026-12-16T00:00:00Z' \
+  --data-urlencode 'group_by=model'
+```
+
+`from` and `to` are RFC3339 timestamps; the interval includes the start and excludes the end. `to` defaults to now and `from` to 30 days before `to`. Future end times are capped at now and the start is capped at the request history retention cutoff. Invalid ranges or ranges entirely outside retained history return 400. The response reports the effective `from` and `to`; manually cleared or expired history is unavailable.
+
+```json
+{"data":{"from":"2026-12-01T00:00:00Z","to":"2026-12-16T00:00:00Z","requests":1,"input_tokens":100,"output_tokens":20,"total_tokens":120,"cache_read_tokens":40,"cache_write_tokens":10,"cost_usd":0.001,"models":[{"model":"example","requests":1,"input_tokens":100,"output_tokens":20,"cache_read_tokens":40,"cache_write_tokens":10,"cost_usd":0.001}]}}
+```
+
+`models` is included only for `group_by=model` and is empty when no events match. Requests include failures; input tokens include cache reads and writes, and output tokens are billed output without double-counting reasoning. `cost_usd` sums recorded event costs, converting CNY at the currently configured exchange rate, rather than repricing historical usage; unpriced requests recorded at zero cost remain zero. Keys sharing a plan still see only their own usage. Keys unknown to the plugin or deleted return 401, and responses are not cached. An optional per-model `charged_in` identifies the single original currency of nonzero charges; it is omitted for mixed currencies or zero costs.
+
 ### Model pricing
 
 Custom prices take precedence over reference prices. Requests to unpriced models are rejected by default. Charges are deducted from the quota in the plan's currency, using `cny_per_usd` for currency conversion.
