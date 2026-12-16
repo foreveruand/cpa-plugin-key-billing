@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -61,6 +62,12 @@ func (a *App) putPrices(req ManagementRequest) ManagementResponse {
 	var price billing.CustomPrice
 	if errDecode := decodeStrict(req.Body, &price); errDecode != nil {
 		return errorResponse(errDecode)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(req.Body, &fields) == nil {
+		if _, present := fields["capabilities"]; !present {
+			price.Capabilities = a.store.StoredModelCapabilities(price.ModelID)
+		}
 	}
 	stored, errUpsert := a.store.UpsertPrice(price)
 	if errUpsert != nil {

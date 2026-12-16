@@ -280,6 +280,14 @@
         <label class="field"> <span data-i18n="ui.cache_read_1m_tokens">Cache read&thinsp;/&thinsp;1M tokens</span> <input id="price-cr" type="number" step="any" min="0" /> </label>
         <label class="field"> <span data-i18n="ui.cache_write_1m_tokens">Cache write&thinsp;/&thinsp;1M tokens</span> <input id="price-cw" type="number" step="any" min="0" /> </label>
       </div>
+      <div class="price-fields">
+        <label class="field"><span data-i18n="ui.catalog_name">Catalog name override</span><input id="price-cap-name" /></label>
+        <label class="field"><span data-i18n="ui.catalog_context">Context length override</span><input id="price-cap-context" type="number" step="1" min="1" /></label>
+        <label class="field"><span data-i18n="ui.catalog_input_limit">Input token limit override</span><input id="price-cap-input" type="number" step="1" min="1" /></label>
+        <label class="field"><span data-i18n="ui.catalog_output_limit">Output token limit override</span><input id="price-cap-output" type="number" step="1" min="1" /></label>
+        <label class="field"><span data-i18n="ui.catalog_input_modalities">Input modalities override (comma separated)</span><input id="price-cap-input-modalities" /></label>
+        <label class="field"><span data-i18n="ui.catalog_output_modalities">Output modalities override (comma separated)</span><input id="price-cap-output-modalities" /></label>
+      </div>
       <label class="switch-field"> <input id="price-images" type="checkbox" /> <span data-i18n="ui.separate_image_token_pricing">Separate image token pricing</span> </label>
       <div id="price-image-fields" class="tier-fields hidden"><div class="price-fields">
         <label class="field"><span data-i18n="ui.image_input_1m_tokens">Image input&thinsp;/&thinsp;1M tokens</span><input id="price-image-in" type="number" step="any" min="0" data-i18n-placeholder="ui.same_as_text" placeholder="Same as text" /></label>

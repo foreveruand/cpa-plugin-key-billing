@@ -74,7 +74,7 @@ func migrateSchema(tx *sql.Tx, version int, storedHeaders StoredQuotaHeaders) er
 	if version <= 29 {
 		steps = append(steps, migrateTokenDetails)
 	}
-	steps = append(steps, migrateAudioTokenDetails)
+	steps = append(steps, migrateAudioTokenDetails, migrateModelCapabilities)
 	for _, step := range steps {
 		if err := step(tx); err != nil {
 			return err
@@ -85,6 +85,13 @@ func migrateSchema(tx *sql.Tx, version int, storedHeaders StoredQuotaHeaders) er
 
 // Schema 31 adds audio token pricing; a cleared hash makes the next sync reparse stored catalogs while prices stay usable.
 func migrateAudioTokenDetails(tx *sql.Tx) error {
+	var count int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('prices') WHERE name = 'audio_input_per_1m'").Scan(&count); err != nil {
+		return fmt.Errorf("Check audio token detail pricing: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
 	if _, err := tx.Exec(`
 		ALTER TABLE prices ADD COLUMN audio_input_per_1m REAL;
 		ALTER TABLE prices ADD COLUMN audio_cache_read_per_1m REAL;
@@ -103,6 +110,22 @@ func migrateAudioTokenDetails(tx *sql.Tx) error {
 		return fmt.Errorf("Add audio token detail pricing: %w", err)
 	}
 	return nil
+}
+
+func migrateModelCapabilities(tx *sql.Tx) error {
+	for _, table := range []string{"prices", "reference_prices"} {
+		var count int
+		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info(?) WHERE name = 'capabilities_json'", table).Scan(&count); err != nil {
+			return fmt.Errorf("Check model capabilities: %w", err)
+		}
+		if count == 0 {
+			if _, err := tx.Exec("ALTER TABLE " + table + " ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '{}'"); err != nil {
+				return fmt.Errorf("Add model capabilities: %w", err)
+			}
+		}
+	}
+	_, err := tx.Exec("UPDATE reference_prices_metadata SET content_hash = ''")
+	return err
 }
 
 func migrateTokenDetails(tx *sql.Tx) error {

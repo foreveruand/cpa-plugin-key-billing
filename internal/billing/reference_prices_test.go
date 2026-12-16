@@ -13,6 +13,16 @@ import (
 	"time"
 )
 
+func TestModelsDevCapabilitiesWithoutPrice(t *testing.T) {
+	prices, err := parseModelsDevPrices([]byte(`{"models":{"acme/one":{"name":"Canonical","limit":{"context":128000},"modalities":{"input":["text","image"]}}},"providers":{"acme":{"models":{"one":{"id":"one","limit":{"output":4096}},"two":{"id":"two","cost":{"input":0,"output":0}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prices) != 2 || prices[0].PriceRates != nil || prices[0].Capabilities.Name != "Canonical" || prices[0].Capabilities.ContextLength == nil || *prices[0].Capabilities.ContextLength != 128000 || prices[0].Capabilities.MaxOutputTokens == nil || *prices[0].Capabilities.MaxOutputTokens != 4096 || len(prices[0].Capabilities.InputModalities) != 2 {
+		t.Fatalf("unexpected capabilities: %+v", prices)
+	}
+}
+
 type memoryReferencePriceRepository struct {
 	mu                                sync.Mutex
 	metadata                          ReferencePriceMetadata

@@ -23,11 +23,21 @@ type ModelLab struct {
 
 // Nil rates mean the cost is absent or not representable by the supported token rates.
 type ReferencePrice struct {
-	ProviderID  string   `json:"provider_id"`
-	ModelID     string   `json:"model_id"`
-	IsCanonical bool     `json:"is_canonical"`
-	Lab         ModelLab `json:"lab,omitzero"`
+	ProviderID   string            `json:"provider_id"`
+	ModelID      string            `json:"model_id"`
+	IsCanonical  bool              `json:"is_canonical"`
+	Lab          ModelLab          `json:"lab,omitzero"`
+	Capabilities ModelCapabilities `json:"capabilities,omitzero"`
 	*PriceRates
+}
+
+type ModelCapabilities struct {
+	Name             string   `json:"name,omitempty"`
+	ContextLength    *int64   `json:"context_length,omitempty"`
+	MaxInputTokens   *int64   `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens  *int64   `json:"max_output_tokens,omitempty"`
+	InputModalities  []string `json:"input_modalities,omitempty"`
+	OutputModalities []string `json:"output_modalities,omitempty"`
 }
 
 func (price ReferencePrice) Validate() error {

@@ -325,6 +325,13 @@ function editPrice(row) {
     $("price-model").value = row.custom_price_model_id || modelID;
     $("price-model").readOnly = !!modelID;
     fillPriceFields(row);
+    const capabilities = row.capabilities || {};
+    $("price-cap-name").value = capabilities.name || "";
+    $("price-cap-context").value = capabilities.context_length ?? "";
+    $("price-cap-input").value = capabilities.max_input_tokens ?? "";
+    $("price-cap-output").value = capabilities.max_output_tokens ?? "";
+    $("price-cap-input-modalities").value = (capabilities.input_modalities || []).join(", ");
+    $("price-cap-output-modalities").value = (capabilities.output_modalities || []).join(", ");
     $("price-reference-search").value = modelID;
     searchPriceReferences();
   });
@@ -372,6 +379,27 @@ $("price-save").onclick = () =>
     for (const group of MODALITY_PRICE_GROUPS) {
       for (const [field, id] of group.fields) price[field] = $(group.toggle).checked ? priceNumber(id, null) : null;
     }
+    const capabilities = {};
+    const name = $("price-cap-name").value.trim();
+    if (name) capabilities.name = name;
+    for (const [field, id] of [
+      ["context_length", "price-cap-context"],
+      ["max_input_tokens", "price-cap-input"],
+      ["max_output_tokens", "price-cap-output"]
+    ]) {
+      const input = $(id);
+      if (!input.reportValidity()) throw new UIError(m("ui.check_the_values_in_model_pricing"));
+      if (input.value) {
+        if (!Number.isSafeInteger(input.valueAsNumber) || input.valueAsNumber <= 0)
+          throw new UIError(m("ui.check_the_values_in_model_pricing"));
+        capabilities[field] = input.valueAsNumber;
+      }
+    }
+    for (const [field, id] of [["input_modalities", "price-cap-input-modalities"], ["output_modalities", "price-cap-output-modalities"]]) {
+      const values = $(id).value.split(",").map((value) => value.trim()).filter(Boolean);
+      if (values.length) capabilities[field] = values;
+    }
+    price.capabilities = capabilities;
     if ($("price-tiered").checked) {
       const threshold = priceNumber("price-tier-threshold");
       if (!Number.isSafeInteger(threshold) || threshold <= 0)

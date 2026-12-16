@@ -1,4 +1,10 @@
 {
+  "ui.catalog_name": "覆盖目录名称",
+  "ui.catalog_context": "覆盖上下文长度",
+  "ui.catalog_input_limit": "覆盖输入 token 上限",
+  "ui.catalog_output_limit": "覆盖输出 token 上限",
+  "ui.catalog_input_modalities": "覆盖输入模态（逗号分隔）",
+  "ui.catalog_output_modalities": "覆盖输出模态（逗号分隔）",
   "ui.choose_an_access_method": "选择访问方式",
   "ui.switch_theme": "切换主题",
   "ui.access_method": "访问方式",

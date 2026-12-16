@@ -56,14 +56,20 @@ func (a *App) filterModelCatalog(req ResponseInterceptRequest) []byte {
 	if requestsFullCatalog(req.RequestHeaders) {
 		return nil
 	}
-	scope := a.store.LiveScope(catalogScopes(req))
+	scopes := catalogScopes(req)
+	scope := a.store.LiveScope(scopes)
+	if scope == "" && len(scopes) > 0 {
+		// A key removed from the proxy keeps its routing rules; keep filtering
+		// its catalog instead of exposing every model the proxy serves.
+		routing := a.store.Routing(scopes[0])
+		if routing.RestrictsModels() || routing.RestrictsCredentials() {
+			scope = scopes[0]
+		}
+	}
 	if scope == "" {
 		return nil
 	}
 	routing := a.store.Routing(scope)
-	if !routing.RestrictsModels() && !routing.RestrictsCredentials() {
-		return nil
-	}
 	catalog, ok := parseModelCatalog(req.Body)
 	if !ok {
 		return nil
@@ -83,20 +89,41 @@ func (a *App) filterModelCatalog(req ResponseInterceptRequest) []byte {
 			}
 		}
 	}
+	capabilities, err := a.store.ModelCatalogCapabilities(catalog.ids)
+	if err != nil {
+		a.store.AddPluginLog(billing.PluginLogError, "Model catalog metadata: %v", err)
+	} else {
+		for i, id := range catalog.ids {
+			if keep[i] {
+				catalog.enrich(i, capabilities[id], a.store.CustomModelCapabilities(id), a.store)
+			}
+		}
+	}
 	body, listed := catalog.filter(keep)
-	if body != nil {
+	if body != nil && listed < len(keep) {
 		a.store.AddPluginLog(billing.PluginLogDebug, "Model catalog for %s lists %d of %d models", a.store.KeyDescription(scope), listed, len(keep))
 	}
 	return body
 }
 
+// Request headers arrive here through JSON, so their names keep whatever casing
+// the host received instead of net/http's canonical form.
+func getHeader(headers http.Header, name string) string {
+	for key, values := range headers {
+		if strings.EqualFold(key, name) && len(values) > 0 {
+			return strings.TrimSpace(values[0])
+		}
+	}
+	return ""
+}
+
 // Oh My CPA discovers models server-side, without a browser Referer.
 func requestsFullCatalog(headers http.Header) bool {
-	if strings.EqualFold(strings.TrimSpace(headers.Get(modelCatalogHeader)), "all") ||
-		strings.HasPrefix(strings.TrimSpace(headers.Get("User-Agent")), "Oh-My-CPA/") {
+	if strings.EqualFold(getHeader(headers, modelCatalogHeader), "all") ||
+		strings.HasPrefix(getHeader(headers, "User-Agent"), "Oh-My-CPA/") {
 		return true
 	}
-	referer, err := url.Parse(headers.Get("Referer"))
+	referer, err := url.Parse(getHeader(headers, "Referer"))
 	return err == nil && strings.HasSuffix(referer.Path, "/management.html")
 }
 
@@ -111,12 +138,12 @@ func catalogScopes(req ResponseInterceptRequest) []string {
 // Older hosts report no caller scope. They authenticate a request with the first
 // of these headers that holds a configured key; keys in the query string stay unknown.
 func requestKeyScopes(headers http.Header) []string {
-	bearer := headers.Get("Authorization")
+	bearer := getHeader(headers, "Authorization")
 	if scheme, token, ok := strings.Cut(bearer, " "); ok && strings.EqualFold(scheme, "Bearer") {
 		bearer = strings.TrimSpace(token)
 	}
 	var scopes []string
-	for _, key := range []string{bearer, headers.Get("X-Goog-Api-Key"), headers.Get("X-Api-Key")} {
+	for _, key := range []string{bearer, getHeader(headers, "X-Goog-Api-Key"), getHeader(headers, "X-Api-Key")} {
 		if scope := billing.CallerScope(key); scope != "" {
 			scopes = append(scopes, scope)
 		}
@@ -129,6 +156,133 @@ type modelCatalog struct {
 	list    string
 	entries []json.RawMessage
 	ids     []string
+	changed bool
+}
+
+func (c *modelCatalog) enrich(index int, reference, custom billing.ModelCapabilities, store *billing.Store) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(c.entries[index], &fields) != nil {
+		return
+	}
+	var native billing.ModelCapabilities
+	read := func(key string, target any) {
+		if value, ok := fields[key]; ok {
+			_ = json.Unmarshal(value, target)
+		}
+	}
+	_, claude := c.fields["first_id"]
+	var slug string
+	read("slug", &slug)
+	gemini := c.list == "models" && slug == ""
+	if gemini {
+		read("displayName", &native.Name)
+		read("inputTokenLimit", &native.MaxInputTokens)
+		read("outputTokenLimit", &native.MaxOutputTokens)
+	} else if slug != "" {
+		read("display_name", &native.Name)
+		read("context_window", &native.ContextLength)
+		read("input_modalities", &native.InputModalities)
+		read("output_modalities", &native.OutputModalities)
+	} else if claude {
+		read("display_name", &native.Name)
+	} else {
+		read("name", &native.Name)
+		read("context_length", &native.ContextLength)
+		read("max_input_tokens", &native.MaxInputTokens)
+		read("max_output_tokens", &native.MaxOutputTokens)
+		var architecture struct {
+			Input  []string `json:"input_modalities"`
+			Output []string `json:"output_modalities"`
+		}
+		read("architecture", &architecture)
+		native.InputModalities, native.OutputModalities = architecture.Input, architecture.Output
+	}
+	capability := billing.MergeModelCapabilities(billing.MergeModelCapabilities(reference, native), custom)
+	set := func(key string, value any) {
+		encoded, err := json.Marshal(value)
+		if err == nil && !bytes.Equal(fields[key], encoded) {
+			fields[key] = encoded
+			c.changed = true
+		}
+	}
+	if gemini {
+		if capability.Name != "" {
+			set("displayName", capability.Name)
+		}
+		if capability.MaxInputTokens != nil {
+			set("inputTokenLimit", capability.MaxInputTokens)
+		}
+		if capability.MaxOutputTokens != nil {
+			set("outputTokenLimit", capability.MaxOutputTokens)
+		}
+	} else if slug != "" {
+		if capability.Name != "" {
+			set("display_name", capability.Name)
+		}
+		if capability.ContextLength != nil {
+			set("context_window", capability.ContextLength)
+		}
+		if capability.InputModalities != nil {
+			set("input_modalities", capability.InputModalities)
+		}
+		if capability.OutputModalities != nil {
+			set("output_modalities", capability.OutputModalities)
+		}
+	} else if claude {
+		if capability.Name != "" {
+			set("display_name", capability.Name)
+		}
+	} else {
+		if capability.Name != "" {
+			set("name", capability.Name)
+		}
+		if capability.ContextLength != nil {
+			set("context_length", capability.ContextLength)
+		}
+		if capability.MaxInputTokens != nil {
+			set("max_input_tokens", capability.MaxInputTokens)
+		}
+		if capability.MaxOutputTokens != nil {
+			set("max_output_tokens", capability.MaxOutputTokens)
+		}
+		architecture := map[string]json.RawMessage{}
+		if raw := fields["architecture"]; len(raw) > 0 {
+			_ = json.Unmarshal(raw, &architecture)
+		}
+		if architecture == nil {
+			architecture = map[string]json.RawMessage{}
+		}
+		if capability.InputModalities != nil {
+			architecture["input_modalities"], _ = json.Marshal(capability.InputModalities)
+		}
+		if capability.OutputModalities != nil {
+			architecture["output_modalities"], _ = json.Marshal(capability.OutputModalities)
+		}
+		if len(architecture) > 0 {
+			set("architecture", architecture)
+		}
+		price, _, err := store.ResolveModelPrice(c.ids[index], c.ids[index], false)
+		if err == nil && price.Source != billing.PriceSourceNone {
+			rate := store.Config().CNYPerUSD
+			convert := func(value float64) float64 { return rate.Convert(value, price.Currency, billing.USD) / 1000000 }
+			pricing := map[string]json.RawMessage{}
+			if raw := fields["pricing"]; len(raw) > 0 {
+				_ = json.Unmarshal(raw, &pricing)
+			}
+			if pricing == nil {
+				pricing = map[string]json.RawMessage{}
+			}
+			for key, value := range map[string]float64{"prompt": convert(price.InputPer1M), "completion": convert(price.OutputPer1M),
+				"input_cache_read": convert(price.CacheReadPer1M), "input_cache_write": convert(price.CacheWritePer1M)} {
+				pricing[key], _ = json.Marshal(value)
+			}
+			pricing["unit"] = json.RawMessage(`"per_token"`)
+			set("pricing", pricing)
+		}
+	}
+	if encoded, err := json.Marshal(fields); err == nil {
+		c.entries[index] = encoded
+	}
 }
 
 // OpenAI, Grok and Claude catalogs list data[].id, Codex models[].slug, and
@@ -188,26 +342,40 @@ func uncloakedModelID(id string) string {
 	return string(runes)
 }
 
-// Returns a nil body when every entry stays. Claude catalogs also name their first and last IDs.
+// filter drops the entries keep rejects, sorts the rest by model ID, and
+// returns the new body, which is nil when every entry stays in place. Claude
+// catalogs also name their first and last IDs.
 func (c modelCatalog) filter(keep []bool) (body []byte, listed int) {
-	kept := make([]json.RawMessage, 0, len(c.entries))
+	type keptEntry struct {
+		entry json.RawMessage
+		id    string
+		index int
+	}
+	kept := make([]keptEntry, 0, len(c.entries))
 	for i, entry := range c.entries {
 		if keep[i] {
-			kept = append(kept, entry)
+			kept = append(kept, keptEntry{entry: entry, id: c.ids[i], index: i})
 		}
 	}
-	if len(kept) == len(c.entries) {
+	slices.SortStableFunc(kept, func(a, b keptEntry) int { return strings.Compare(a.id, b.id) })
+	entries := make([]json.RawMessage, len(kept))
+	unchanged := len(kept) == len(c.entries) && !c.changed
+	for i, entry := range kept {
+		entries[i] = entry.entry
+		unchanged = unchanged && entry.index == i
+	}
+	if unchanged {
 		return nil, len(kept)
 	}
 	fields := make(map[string]any, len(c.fields))
 	for name, value := range c.fields {
 		fields[name] = value
 	}
-	fields[c.list] = kept
+	fields[c.list] = entries
 	if _, claude := c.fields["first_id"]; claude {
 		fields["first_id"], fields["last_id"] = "", ""
-		if len(kept) > 0 {
-			fields["first_id"], fields["last_id"] = catalogEntryID(kept[0]), catalogEntryID(kept[len(kept)-1])
+		if len(entries) > 0 {
+			fields["first_id"], fields["last_id"] = catalogEntryID(entries[0]), catalogEntryID(entries[len(entries)-1])
 		}
 	}
 	var buffer bytes.Buffer
